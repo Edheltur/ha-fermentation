@@ -116,8 +116,8 @@ class Batch:
             self.subscribe_sources()
             self.refresh()
 
-    def reading(self, role):
-        entity_id = self.source_ids().get(role)
+    def reading(self, role, sources):
+        entity_id = sources.get(role)
         state = self.hass.states.get(entity_id) if entity_id else None
         if state is None:
             return None
@@ -172,19 +172,22 @@ class Batch:
         if not contains(self.data, timestamp):
             return
         self.trim(timestamp)
-        sg = self.reading("sg")
+        sources = self.source_ids()
+        sg = self.reading("sg", sources)
         if sg is not None and (not self.points or self.points[-1][0] < timestamp):
             self.points.append((timestamp, sg))
         self.update_windows(timestamp)
         self.store.async_delay_save(lambda: self.points, 1)
-        self.refresh()
+        self.refresh(sources=sources)
 
     @callback
-    def refresh(self, _event=None):
+    def refresh(self, _event=None, *, sources=None):
         now = dt_util.utcnow().timestamp()
         active = contains(self.data, now)
         start, end = self.data.get("start"), self.data.get("end")
-        sg = self.reading("sg") if active else None
+        if active and sources is None:
+            sources = self.source_ids()
+        sg = self.reading("sg", sources) if active else None
         results = gravity_results(self.data, self.pill_og, self.pill_fg)
         og = results["og"]
         self.values = {
@@ -195,7 +198,7 @@ class Batch:
             if start is not None and start <= now
             else None,
             "brix": brix(sg) if sg is not None else None,
-            "temperature": self.reading("temperature") if active else None,
+            "temperature": self.reading("temperature", sources) if active else None,
             "abv": (og - sg) * 131.25 if sg is not None and og is not None else None,
             "delta": self.delta if sg is not None else None,
         }

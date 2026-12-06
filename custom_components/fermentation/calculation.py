@@ -93,12 +93,17 @@ def hydrometer_at_20(reading, temperature):
     return reading + (low + t * (high - low)) / 100
 
 
-def gravity_results(data, pill_og=None, pill_fg=None):
-    initial = hydrometer_at_20(
-        data.get("initial_hydrometer"), data.get("initial_sample_temperature")
+def corrected_hydrometer(data, stage):
+    """Return the stage's hydrometer reading corrected to 20 °C."""
+    return hydrometer_at_20(
+        data.get(f"{stage}_hydrometer"), data.get(f"{stage}_sample_temperature")
     )
+
+
+def gravity_results(data, pill_og=None, pill_fg=None):
+    initial = corrected_hydrometer(data, "initial")
     optical = data.get("initial_refractometer")
-    final = hydrometer_at_20(data.get("final_hydrometer"), data.get("final_sample_temperature"))
+    final = corrected_hydrometer(data, "final")
     wcf = data.get("wcf")
     initial_brix = initial
     og = specific_gravity(initial) if initial is not None else None

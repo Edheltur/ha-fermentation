@@ -3,11 +3,12 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .calculation import hydrometer_at_20
+from .calculation import corrected_hydrometer
 
 
 def duration_text(seconds, russian):
     days, hours = divmod(int(seconds) // 3600, 24)
+    day_word = "day" if days == 1 else "days"
     if russian:
         day_word = "дней"
         if not 11 <= days % 100 <= 14:
@@ -15,13 +16,10 @@ def duration_text(seconds, russian):
                 day_word = "день"
             elif 2 <= days % 10 <= 4:
                 day_word = "дня"
-        parts = [f"{days} {day_word}" if days else "", f"{hours} ч" if hours or not days else ""]
-    else:
-        parts = [
-            f"{days} {'day' if days == 1 else 'days'}" if days else "",
-            f"{hours} h" if hours or not days else "",
-        ]
-    return " ".join(filter(None, parts))
+    parts = [f"{days} {day_word}"] if days else []
+    if hours or not days:
+        parts.append(f"{hours} {'ч' if russian else 'h'}")
+    return " ".join(parts)
 
 
 _RU_MONTHS = (
@@ -103,11 +101,14 @@ class Report:
             for key in ("hydrometer", "sample_temperature", "refractometer", "ph")
         )
         lines = []
+        temperature_text = (
+            f"{self.decimal(temperature, 1)} °C" if temperature is not None else None
+        )
         if hydrometer is not None:
             line = f"{self.label('АС-3', 'AS-3')}: {self.decimal(hydrometer, 1)} °Bx"
-            if temperature is not None:
-                line += f" {self.label('при', 'at')} {self.decimal(temperature, 1)} °C"
-                corrected = hydrometer_at_20(hydrometer, temperature)
+            if temperature_text is not None:
+                line += f" {self.label('при', 'at')} {temperature_text}"
+                corrected = corrected_hydrometer(self.data, stage)
                 if corrected is None:
                     warning = self.label(
                         "Вне таблицы поправок АС-3", "Outside the AS-3 correction table"
@@ -116,9 +117,9 @@ class Report:
                 elif temperature != 20:
                     line += f" → {self.decimal(corrected, 2)} °Bx {self.label('при', 'at')} 20 °C"
             lines.append(line)
-        elif temperature is not None:
+        elif temperature_text is not None:
             name = self.label("Температура пробы", "Sample temperature")
-            lines.append(f"{name}: {self.decimal(temperature, 1)} °C")
+            lines.append(f"{name}: {temperature_text}")
         if optical is not None:
             lines.append(
                 f"{self.label('Рефрактометр', 'Refractometer')}: {self.decimal(optical, 1)} °Bx"
