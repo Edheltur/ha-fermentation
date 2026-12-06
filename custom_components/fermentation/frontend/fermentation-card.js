@@ -1,55 +1,8 @@
-import { batchStatus, defaultBatch, historyWindow, loadHistory, number, SERIES } from "./history.js";
-
-const TEXT = {
-  ru: {
-    scheduled: "Брожение ещё не началось",
-    active: (elapsed) => `Брожение идёт ${elapsed}`,
-    finished: (elapsed) => `Брожение завершено за ${elapsed}`,
-    remaining: (left) => `осталось ${left}`,
-    choose: "Выберите ферментацию", empty: "Нет доступных ферментаций",
-    delta: "Изменение плотности за 24 часа",
-    brix: "Плотность", temperature: "Температура", chartAbv: "Алкоголь",
-    period: "Период графика", fullHistory: "Полная история", loading: "Загрузка истории…",
-    noHistory: "Нет записанной истории",
-    apex: "Установите и загрузите ресурс apexcharts-card для просмотра графика.",
-    error: "Не удалось загрузить данные", historyError: "Не удалось загрузить историю",
-    start: "Старт", finish: "Финиш", setStart: "Указать старт", setFinish: "Указать финиш",
-    samples: "Ручные пробы", hydrometer: "АС-3, °Bx", sample_temperature: "Температура пробы, °C",
-    refractometer: "Рефрактометр, °Bx", ph: "pH", clear: "Очистить значение",
-    confirmClear: "Очистить это значение пробы?", clearError: "Не удалось очистить значение пробы",
-    outsideTable: "Вне таблицы поправок АС-3", attenuation: "Видимая степень сбраживания",
-    final_abv: "Итоговый алкоголь", refractometer_abv: "Алкоголь по рефрактометру",
-    ogSource: "Источник OG", fgSource: "Источник FG", workingWcf: "Рабочий WCF",
-    sampleWcf: "WCF по начальной пробе", hydrometerSource: "АС-3",
-    refractometerSource: "Рефрактометр", device: "Устройство ферментации", pill: "Устройство Pill",
-    pending: "Загрузка ферментаций…", save: "Сохранить", cancel: "Отмена",
-    dateError: "Не удалось сохранить дату",
-  },
-  en: {
-    scheduled: "Fermentation has not started",
-    active: (elapsed) => `Fermenting for ${elapsed}`,
-    finished: (elapsed) => `Fermentation completed in ${elapsed}`,
-    remaining: (left) => `${left} left`,
-    choose: "Select a fermentation", empty: "No available fermentations",
-    delta: "Gravity change over 24 hours",
-    brix: "Gravity", temperature: "Temperature", chartAbv: "ABV",
-    period: "Chart period", fullHistory: "Full history", loading: "Loading history…",
-    noHistory: "No recorded history",
-    apex: "Install and load the apexcharts-card resource to view the chart.",
-    error: "Could not load data", historyError: "Could not load history",
-    start: "Start", finish: "Finish", setStart: "Set start", setFinish: "Set finish",
-    samples: "Manual samples", hydrometer: "AS-3, °Bx", sample_temperature: "Sample temperature, °C",
-    refractometer: "Refractometer, °Bx", ph: "pH", clear: "Clear value",
-    confirmClear: "Clear this sample value?", clearError: "Could not clear the sample value",
-    outsideTable: "Outside the AS-3 correction table", attenuation: "Apparent attenuation",
-    final_abv: "Final ABV", refractometer_abv: "Refractometer ABV",
-    ogSource: "OG source", fgSource: "FG source", workingWcf: "Working WCF",
-    sampleWcf: "WCF from initial sample", hydrometerSource: "AS-3",
-    refractometerSource: "Refractometer", device: "Fermentation device", pill: "Pill device",
-    pending: "Loading fermentations…", save: "Save", cancel: "Cancel",
-    dateError: "Could not save the date",
-  },
-};
+import { batchStatus, defaultBatch, historyWindow, number } from "./history.js";
+import { FermentationChart, MIN_CHART_HEIGHT } from "./chart.js";
+import {
+  abvUnit, durationText, fermentationStatus, formatBadgeDate, formatDate, formatNumber, textFor,
+} from "./localization.js";
 
 const PROBES = ["hydrometer", "sample_temperature", "refractometer", "ph"];
 const STATUS_ICONS = {
@@ -59,10 +12,6 @@ const STATUS_ICONS = {
 };
 const PERIODS = [1, 3, 10, null];
 const REFRESH = 60_000;
-const MIN_CHART_HEIGHT = 260;
-const Y_AXIS_TICKS = 4;
-const MIN_Y_SPAN = { brix: 2, temperature: 4, abv: 2 };
-const ABV_RU = "% об.";
 
 function node(tag, text = null, className = "") {
   const el = document.createElement(tag);
@@ -91,149 +40,6 @@ function actionBadge(text, action) {
     if (!event.repeat) badge.click();
   });
   return badge;
-}
-
-function durationText(seconds, locale, style = "long") {
-  const totalHours = Math.max(0, Math.floor(seconds / 3600));
-  const days = Math.floor(totalHours / 24);
-  const hours = totalHours % 24;
-  if (Intl.DurationFormat) {
-    return new Intl.DurationFormat(locale, { style, hoursDisplay: days ? "auto" : "always" })
-      .format({ days, hours });
-  }
-
-  const unitText = (value, unit) => new Intl.NumberFormat(locale, {
-    style: "unit", unit, unitDisplay: style,
-  }).format(value);
-  const parts = [];
-  if (days) parts.push(unitText(days, "day"));
-  if (hours || !days) parts.push(unitText(hours, "hour"));
-  return new Intl.ListFormat(locale, { style, type: "unit" }).format(parts);
-}
-
-function fermentationStatus(batch, status, now, t, locale) {
-  if (status === "scheduled") return t.scheduled;
-
-  const compact = (seconds) => durationText(seconds, locale, "narrow").replace("д.", "д");
-  if (status === "finished") return t.finished(compact(batch.end - batch.start));
-
-  const elapsed = t.active(compact(now - batch.start));
-  return batch.end == null ? elapsed : `${elapsed}, ${t.remaining(compact(batch.end - now))}`;
-}
-
-function chartSeriesName(t, role) {
-  return role === "abv" ? t.chartAbv : t[role];
-}
-
-function minimumAxisBounds({ role, points }) {
-  let low = Infinity;
-  let high = -Infinity;
-  for (const [, value] of points) {
-    if (!Number.isFinite(value)) continue;
-    low = Math.min(low, value);
-    high = Math.max(high, value);
-  }
-
-  const span = MIN_Y_SPAN[role];
-  if (low === Infinity || high - low >= span) return { min: undefined, max: undefined };
-
-  const step = span / Y_AXIS_TICKS;
-  const min = Math.floor((low + (high - low - span) / 2) / step) * step;
-  return { min, max: Math.max(min + span, Math.ceil(high / step) * step) };
-}
-
-function chartConfig(series, start, end, t, locale, timeZone, period, active, height) {
-  // Anchor span.offset to a calendar boundary so a finished chart does not drift.
-  const base = new Date(new Date().getFullYear(), 0, 1).getTime();
-  const offset = start - base;
-  // ApexCharts Card serializes its configuration and evaluates EVAL formatters after loading it.
-  const dateFormat = (options) => `new Intl.DateTimeFormat(${JSON.stringify(locale)},
-    ${JSON.stringify({ timeZone, ...options })}).format`;
-  const numberOptions = (precision) => ({
-    minimumFractionDigits: precision, maximumFractionDigits: precision,
-  });
-  const numberFormat = (precision, options = numberOptions(precision)) => `new Intl.NumberFormat(${JSON.stringify(locale)},
-    ${JSON.stringify(options)}).format`;
-  const date = { day: "numeric", month: "short" };
-  const time = { hour: "2-digit", minute: "2-digit" };
-  // Keep the end labels inside the chart even when all Y axes are hidden.
-  const axisPadding = 17;
-  const seriesUnits = series.map(({ unit }) => unit);
-  const seriesNumberOptions = series.map(({ precision }) => numberOptions(precision));
-  return {
-    type: "custom:apexcharts-card",
-    graph_span: `${end - start}ms`,
-    span: { start: "year", offset: `${offset >= 0 ? "+" : ""}${offset}ms` },
-    header: { show: false },
-    series: series.map(({ role, entity, color, precision }) => ({
-      entity, name: chartSeriesName(t, role), color, float_precision: precision,
-      stroke_width: 1.5, stroke_dash: role === "abv" ? 5 : 0, curve: "smooth",
-      extend_to: false, data_generator: "return entity.attributes.fermentation_points;",
-    })),
-    apex_config: {
-      stroke: { lineCap: "round" },
-      chart: {
-        height, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: false },
-        events: {
-          updated: `EVAL:function(chart) {
-            chart.el.dispatchEvent(new CustomEvent("fermentation-chart-ready", {
-              detail: chart, bubbles: true, composed: true
-            }));
-          }`,
-        },
-      },
-      grid: {
-        borderColor: "color-mix(in srgb, var(--primary-text-color) 25%, transparent)",
-        padding: { left: axisPadding, right: axisPadding },
-      },
-      yaxis: series.map(({ role, color, precision, points }) => ({
-        ...minimumAxisBounds({ role, points }),
-        seriesName: chartSeriesName(t, role), opposite: role !== "brix",
-        showAlways: false, decimalsInFloat: precision, tickAmount: Y_AXIS_TICKS,
-        labels: {
-          // A positive offset moves the right-side labels toward the plot.
-          offsetX: role === "abv" ? 14 : 0,
-          style: { colors: color },
-          formatter: `EVAL:${numberFormat(precision, { maximumFractionDigits: precision })}`,
-        },
-      })),
-      legend: {
-        show: true, position: "bottom", onItemClick: { toggleDataSeries: true },
-        formatter: `EVAL:function(name, { seriesIndex, w }) {
-          const unit = ${JSON.stringify(seriesUnits)}[seriesIndex];
-          const point = w.config.series[seriesIndex]?.data?.at(-1);
-          const value = Array.isArray(point) ? point[1] : point?.y;
-          if (!${active}) return name + ' · ' + unit;
-          const options = ${JSON.stringify(seriesNumberOptions)}[seriesIndex];
-          const formatted = Number.isFinite(value)
-            ? new Intl.NumberFormat(${JSON.stringify(locale)}, options).format(value) : '—';
-          return name + ': ' + formatted + ' ' + unit;
-        }`,
-      },
-      xaxis: {
-        axisBorder: { color: "var(--secondary-text-color)" },
-        axisTicks: { color: "var(--secondary-text-color)" },
-        labels: {
-          rotate: 0, showDuplicates: false, hideOverlappingLabels: true,
-          formatter: `EVAL:function(_value, timestamp) {
-            const format = ${dateFormat(period === 1 ? time : { ...date, month: "numeric" })};
-            return Number.isFinite(timestamp) ? format(timestamp) : '';
-          }`,
-        },
-      },
-      tooltip: {
-        shared: true, intersect: false, hideEmptySeries: false,
-        x: { formatter: `EVAL:${dateFormat({ ...date, ...time })}` },
-        y: series.map(({ unit, precision }) => ({
-          formatter: `EVAL:function(value) {
-            return Number.isFinite(value)
-              ? (${numberFormat(precision)})(value) + ${JSON.stringify(` ${unit}`)}
-              : '—';
-          }`,
-        })),
-      },
-    },
-  };
 }
 
 class FermentationCard extends HTMLElement {
@@ -351,14 +157,21 @@ class FermentationCard extends HTMLElement {
       this.period = value === "all" ? null : Number(value);
       this.render();
     });
-    this.historyMessage = node("div", null, "history-status muted");
-    this.historySpinner = node("ha-spinner");
-    this.historySpinner.size = "small";
-    this.historyMessage.setAttribute("role", "status");
-    this.chart = node("div", null, "chart");
-    this.chartFrame = node("div", null, "chart-frame");
-    this.chartFrame.append(this.chart, this.historyMessage);
-    this.graph.append(this.periodControl, this.chartFrame);
+    const historyMessage = node("div", null, "history-status muted");
+    const historySpinner = node("ha-spinner");
+    historySpinner.size = "small";
+    historyMessage.setAttribute("role", "status");
+    const chart = node("div", null, "chart");
+    const chartFrame = node("div", null, "chart-frame");
+    chartFrame.append(chart, historyMessage);
+    this.graph.append(this.periodControl, chartFrame);
+    this.chartController = new FermentationChart(
+      { chart, chartFrame, historyMessage, historySpinner },
+      () => ({
+        connected: this.isConnected, batch: this.batch, status: this.chartStatus,
+        period: this.period, hass: this._hass, locale: this.locale, t: this.t, coverage: this.coverage,
+      }),
+    );
     this.results = node("section", null, "metrics");
     this.dates = node("section", null, "dates");
     this.samples = node("ha-expansion-panel");
@@ -382,22 +195,20 @@ class FermentationCard extends HTMLElement {
   getCardSize() { return 7; }
 
   connectedCallback() {
-    window.addEventListener("resize", this.resizeChart);
     this.watchConnection();
     this.refreshBatches();
     this.timer = setInterval(async () => {
       await this.refreshBatches();
-      if (!this.batchesError && this.chartStatus === "active") this.refreshGraph(true);
+      if (!this.batchesError && this.chartStatus === "active") this.chartController.refresh(true);
     }, REFRESH);
-    customElements.whenDefined("apexcharts-card").then(() => this.refreshGraph(true));
+    this.chartController.connect();
   }
 
   disconnectedCallback() {
-    window.removeEventListener("resize", this.resizeChart);
+    this.chartController.disconnect();
     clearInterval(this.timer);
     clearTimeout(this.registryTimer);
     this.watchConnection(null);
-    this.pendingChart = null;
     this.dateDialog?.close();
   }
 
@@ -407,9 +218,7 @@ class FermentationCard extends HTMLElement {
     if (!this.isConnected) return;
     if (previous?.connection !== hass.connection) {
       this.watchConnection();
-      this.pendingChart = null;
-      this.chartKey = null;
-      this.historySnapshot = null;
+      this.chartController.reset();
       this.refreshBatches();
     }
     if (previous?.devices !== hass.devices || previous?.entities !== hass.entities) {
@@ -436,11 +245,9 @@ class FermentationCard extends HTMLElement {
     return this._hass?.locale?.language ?? this._hass?.language ?? "en";
   }
 
-  get russian() { return this.locale.split("-")[0] === "ru"; }
+  get t() { return textFor(this.locale); }
 
-  get t() { return this.russian ? TEXT.ru : TEXT.en; }
-
-  get abvUnit() { return this.russian ? ABV_RU : "%"; }
+  get abvUnit() { return abvUnit(this.locale); }
 
   get batch() {
     return this.currentDates(this.batches.find(({ id }) => id === this.selected));
@@ -462,33 +269,16 @@ class FermentationCard extends HTMLElement {
     return number(state?.state);
   }
 
-  format(value, precision = 0, unit = "", sign = "auto") {
-    if (value == null) return "—";
-    const digits = new Intl.NumberFormat(this.locale, {
-      minimumFractionDigits: precision, maximumFractionDigits: precision, signDisplay: sign,
-    }).format(value);
-    return unit ? `${digits} ${unit}` : digits;
+  format(value, precision, unit, sign) {
+    return formatNumber(value, this.locale, precision, unit, sign);
   }
 
   formatDate(timestamp) {
-    return new Intl.DateTimeFormat(this.locale, {
-      timeZone: this._hass.config.time_zone, dateStyle: "medium",
-    }).format(timestamp * 1000);
+    return formatDate(timestamp, this.locale, this._hass.config.time_zone);
   }
 
   formatBadgeDate(timestamp, now) {
-    const value = timestamp * 1000;
-    const timeZone = this._hass.config.time_zone;
-    const dateOptions = { timeZone, day: "numeric", month: "short" };
-    const dateWithYear = new Intl.DateTimeFormat(this.locale, { ...dateOptions, year: "numeric" });
-    const year = (parts) => parts.find(({ type }) => type === "year" || type === "relatedYear")?.value;
-    const parts = dateWithYear.formatToParts(value);
-    if (parts.at(-2)?.type === "year" && parts.at(-1).type === "literal") parts.pop();
-    const date = year(parts) === year(dateWithYear.formatToParts(now))
-      ? new Intl.DateTimeFormat(this.locale, dateOptions).format(value)
-      : parts.map(({ value: part }) => part).join("");
-    const time = new Intl.DateTimeFormat(this.locale, { timeZone, timeStyle: "short" }).format(value);
-    return `${date} ${time}`;
+    return formatBadgeDate(timestamp, now, this.locale, this._hass.config.time_zone);
   }
 
   async refreshBatches() {
@@ -517,7 +307,7 @@ class FermentationCard extends HTMLElement {
     if (this.selected !== id) {
       this.selected = id;
       this.chartStatus = null;
-      this.chartKey = null;
+      this.chartController.invalidate();
       this.editError.textContent = "";
       this.dateDialog?.close();
     }
@@ -562,21 +352,20 @@ class FermentationCard extends HTMLElement {
     this.message.classList.toggle("batches-pending", !this.coverage && !this.batchesError);
     this.sections.hidden = !batch;
     if (!batch) {
-      this.pendingChart = null;
-      this.clearChart();
+      this.chartController.clearSelection();
       return;
     }
     if (status !== this.chartStatus) {
       this.period = status === "finished" ? null : 1;
       if (!this.chartStatus || status === "finished") this.samples.expanded = status !== "active";
       this.chartStatus = status;
-      this.chartKey = null;
+      this.chartController.invalidate();
     }
     this.renderSummary(batch, status);
     this.renderControls(batch, status, now);
     this.renderSamples(batch, now);
     this.renderDetails(batch);
-    this.refreshGraph();
+    this.chartController.refresh();
   }
 
   renderSummary(batch, status) {
@@ -780,117 +569,6 @@ class FermentationCard extends HTMLElement {
       link.href = `/config/devices/device/${encodeURIComponent(id)}`;
       return link;
     }));
-  }
-
-  resizeChart = () => {
-    const height = this.chartFrame.clientHeight;
-    if (height && this.apexChart && this.chartHeight !== height) {
-      this.chartHeight = height;
-      this.apexChart.updateOptions({ chart: { height } }, false, false);
-    }
-  };
-
-  mountChart(series, start, end) {
-    this.chartHeight = this.chartFrame.clientHeight || MIN_CHART_HEIGHT;
-    const apex = document.createElement("apexcharts-card");
-    apex.setConfig(chartConfig(series, start, end, this.t, this.locale,
-      this._hass.config.time_zone, this.period, this.chartStatus === "active", this.chartHeight));
-    const states = { ...this._hass.states };
-    for (const { entity, points } of series) {
-      states[entity] = { ...states[entity],
-        attributes: { ...states[entity]?.attributes, fermentation_points: points } };
-    }
-    apex.hass = { ...this._hass, states, locale: { ...this._hass.locale, time_zone: "local" } };
-    apex.addEventListener("fermentation-chart-ready", ({ detail }) => {
-      if (this.chart.firstChild !== apex) return;
-      this.historyMessage.replaceChildren();
-      this.apexChart = detail;
-      this.resizeChart();
-    }, { once: true });
-    this.chart.replaceChildren(apex);
-    // The embedded chart uses the Fermentation card as its surface.
-    const style = node("style");
-    style.textContent = `
-      ha-card {
-        background: transparent !important;
-        border: 0 !important;
-        box-shadow: none !important;
-        backdrop-filter: none !important;
-        -webkit-backdrop-filter: none !important;
-      }
-      ha-card::before, ha-card::after { content: none !important; }
-    `;
-    apex.shadowRoot?.append(style);
-  }
-
-  clearChart() {
-    this.apexChart?.destroy();
-    this.apexChart = null;
-    this.chartSeries = null;
-    this.chart.replaceChildren();
-  }
-
-  async refreshGraph(force = false) {
-    const batch = this.batch;
-    if (!this.isConnected || !batch || this.chartStatus === "scheduled") {
-      this.pendingChart = null;
-      this.chartKey = null;
-      this.historySnapshot = null;
-      this.clearChart();
-      return;
-    }
-    const [start, end] = historyWindow(batch, this.period, Date.now());
-    const series = SERIES.filter(({ role }) => batch.roles[role])
-      .map((item) => ({ ...item, entity: batch.roles[item.role] }));
-    const key = JSON.stringify([batch.id, batch.start, batch.end, this.chartStatus, this.period,
-      series, this.locale, this._hass.config.time_zone,
-      this.coverage?.recorder, start < this.coverage?.oldest * 1000]);
-    if (this.pendingChart?.key === key || (key === this.chartKey && !force)) return;
-    if (key !== this.chartKey) {
-      this.historySnapshot = null;
-      this.clearChart();
-      this.historySpinner.setAttribute("aria-label", this.t.loading);
-      this.historyMessage.replaceChildren(this.historySpinner);
-    }
-    this.chartKey = key;
-    if (!customElements.get("apexcharts-card")) {
-      this.pendingChart = null;
-      this.historyMessage.textContent = this.t.apex;
-      return;
-    }
-    const request = { key };
-    this.pendingChart = request;
-    try {
-      const result = await loadHistory(this._hass, series, start, end, this.coverage, this.historySnapshot);
-      if (this.pendingChart !== request) return;
-      this.historySnapshot = result.snapshot;
-      if (!result.series.length) {
-        this.clearChart();
-        this.historyMessage.textContent = this.t.noHistory;
-        return;
-      }
-      const chartSeries = result.series.map(({ entity }) => entity).join(",");
-      if (this.apexChart && this.chartSeries === chartSeries) {
-        await this.apexChart.updateOptions({
-          xaxis: { min: start, max: end },
-          // ApexCharts replaces the axis array, so keep the existing formatters and styles.
-          yaxis: this.apexChart.w.config.yaxis.map((axis, index) => ({
-            ...axis, ...minimumAxisBounds(result.series[index]),
-          })),
-          series: result.series.map(({ role, points }) => ({ name: chartSeriesName(this.t, role), data: points })),
-        }, false, false);
-      } else {
-        this.mountChart(result.series, start, end);
-        this.chartSeries = chartSeries;
-      }
-      if (this.pendingChart === request && this.apexChart) this.historyMessage.replaceChildren();
-    } catch {
-      if (this.pendingChart !== request) return;
-      this.chartKey = null;
-      this.historyMessage.textContent = this.t.historyError;
-    } finally {
-      if (this.pendingChart === request) this.pendingChart = null;
-    }
   }
 }
 

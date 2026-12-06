@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { defaultBatch, historyWindow, loadHistory } from "../custom_components/fermentation/frontend/history.js";
+import { FermentationChart } from "../custom_components/fermentation/frontend/chart.js";
+import { abvUnit, formatBadgeDate, formatDate, formatNumber, textFor } from "../custom_components/fermentation/frontend/localization.js";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -149,4 +151,91 @@ test("hourly history is reused within the hour and refreshed at the boundary", a
   assert.deepEqual(queries, [start, end - HOUR]);
   assert.equal(new Map(third.series[0].points).get(start), 8);
   assert.equal(new Map(third.series[0].points).get(end - HOUR), 8);
+});
+
+test("localization preserves number and badge formatting", () => {
+  assert.equal(formatNumber(0, "ru", 2, "°Bx", "exceptZero"), "0,00 °Bx");
+  assert.equal(formatNumber(null, "en", 2, "%"), "—");
+  assert.equal(abvUnit("ru-RU"), "% об.");
+  assert.equal(abvUnit("en"), "%");
+  assert.equal(textFor("ru-RU").start, "Старт");
+  assert.equal(textFor("de").start, "Start");
+  const timestamp = Date.UTC(2024, 0, 1, 23, 30) / 1000;
+  const now = Date.UTC(2024, 0, 2);
+  assert.equal(formatDate(timestamp, "en-GB", "Europe/Belgrade"), "2 Jan 2024");
+  assert.equal(formatBadgeDate(timestamp, now, "en-GB", "Europe/Belgrade"), "2 Jan 00:30");
+  assert.equal(formatBadgeDate(timestamp, Date.UTC(2025, 0, 1), "en-GB", "Europe/Belgrade"),
+    "2 Jan 2024 00:30");
+});
+
+test("chart controller mounts, updates and clears an ApexCharts Card", async (t) => {
+  const elements = [];
+  const listeners = new Map();
+  const makeContainer = () => ({
+    firstChild: null,
+    replaceChildren(child) { this.firstChild = child ?? null; },
+  });
+  const document = {
+    createElement(tag) {
+      const element = {
+        tag,
+        setConfig(config) { this.config = config; },
+        addEventListener(name, handler) { listeners.set(name, handler); },
+        shadowRoot: { append() {} },
+      };
+      elements.push(element);
+      return element;
+    },
+  };
+  const oldDocument = globalThis.document;
+  const oldCustomElements = globalThis.customElements;
+  globalThis.document = document;
+  globalThis.customElements = { get: () => true };
+  t.after(() => {
+    if (oldDocument === undefined) delete globalThis.document;
+    else globalThis.document = oldDocument;
+    if (oldCustomElements === undefined) delete globalThis.customElements;
+    else globalThis.customElements = oldCustomElements;
+  });
+
+  const chart = makeContainer();
+  const message = makeContainer();
+  const context = {
+    connected: true, status: "finished", period: null,
+    batch: { id: "batch", start: 1, end: 3601, roles: { brix: "sensor.gravity" } },
+    locale: "en", t: textFor("en"), coverage: { recorder: true, oldest: 0 },
+    hass: {
+      config: { time_zone: "UTC" }, locale: { language: "en" },
+      states: { "sensor.gravity": { attributes: { unit_of_measurement: "°Bx" } } },
+      callWS: async () => ({ "sensor.gravity": [{ lu: 1, s: "8" }] }),
+    },
+  };
+  const controller = new FermentationChart({
+    chart, chartFrame: { clientHeight: 300 }, historyMessage: message,
+    historySpinner: { setAttribute() {} },
+  }, () => context);
+  await controller.refresh();
+  const apex = chart.firstChild;
+  assert.equal(apex.tag, "apexcharts-card");
+  assert.equal(apex.config.graph_span, "3600000ms");
+  assert.equal(apex.config.apex_config.chart.height, 300);
+  assert.equal(apex.hass.states["sensor.gravity"].attributes.fermentation_points[0][1], 8);
+  assert.equal(context.hass.states["sensor.gravity"].attributes.fermentation_points, undefined);
+  const updates = [];
+  let destroyed = false;
+  listeners.get("fermentation-chart-ready")({ detail: {
+    w: { config: { yaxis: apex.config.apex_config.yaxis } },
+    updateOptions: async (options) => { updates.push(options); },
+    destroy: () => { destroyed = true; },
+  } });
+  assert.equal(message.firstChild, null);
+  await controller.refresh(true);
+  assert.equal(chart.firstChild, apex);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].series[0].name, "Gravity");
+  context.status = "scheduled";
+  await controller.refresh();
+  assert.equal(destroyed, true);
+  assert.equal(chart.firstChild, null);
+  assert.equal(elements.length, 2);
 });
