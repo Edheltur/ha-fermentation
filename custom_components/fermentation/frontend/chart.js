@@ -135,21 +135,11 @@ export class FermentationChart {
 
   disconnect() {
     window.removeEventListener("resize", this.resizeChart);
-    this.pendingChart = null;
-  }
-
-  invalidate() {
-    this.chartKey = null;
+    this.reset();
   }
 
   reset() {
-    this.pendingChart = null;
-    this.chartKey = null;
-    this.historySnapshot = null;
-  }
-
-  clearSelection() {
-    this.pendingChart = null;
+    this.history = null;
     this.clearChart();
   }
 
@@ -206,7 +196,6 @@ export class FermentationChart {
     const { connected, batch, status, period, hass, locale, t, coverage } = this.context();
     if (!connected || !batch || status === "scheduled") {
       this.reset();
-      this.clearChart();
       return;
     }
     const [start, end] = historyWindow(batch, period, Date.now());
@@ -215,25 +204,25 @@ export class FermentationChart {
     const key = JSON.stringify([batch.id, batch.start, batch.end, status, period,
       series, locale, hass.config.time_zone,
       coverage?.recorder, start < coverage?.oldest * 1000]);
-    if (this.pendingChart?.key === key || (key === this.chartKey && !force)) return;
-    if (key !== this.chartKey) {
-      this.historySnapshot = null;
-      this.clearChart();
+    const current = this.history;
+    if (current?.key === key && (current.pending || !force)) return;
+    if (current?.key !== key) {
+      this.reset();
       this.historySpinner.setAttribute("aria-label", t.loading);
       this.historyMessage.replaceChildren(this.historySpinner);
     }
-    this.chartKey = key;
+    const request = this.history = {
+      key, snapshot: current?.key === key ? current.snapshot : null, pending: false,
+    };
     if (!customElements.get("apexcharts-card")) {
-      this.pendingChart = null;
       this.historyMessage.textContent = t.apex;
       return;
     }
-    const request = { key };
-    this.pendingChart = request;
+    request.pending = true;
     try {
-      const result = await loadHistory(hass, series, start, end, coverage, this.historySnapshot);
-      if (this.pendingChart !== request) return;
-      this.historySnapshot = result.snapshot;
+      const result = await loadHistory(hass, series, start, end, coverage, request.snapshot);
+      if (this.history !== request) return;
+      request.snapshot = result.snapshot;
       if (!result.series.length) {
         this.clearChart();
         this.historyMessage.textContent = this.context().t.noHistory;
@@ -253,13 +242,13 @@ export class FermentationChart {
         this.mountChart(result.series, start, end);
         this.chartSeries = chartSeries;
       }
-      if (this.pendingChart === request && this.apexChart) this.historyMessage.replaceChildren();
+      if (this.history === request && this.apexChart) this.historyMessage.replaceChildren();
     } catch {
-      if (this.pendingChart !== request) return;
-      this.chartKey = null;
+      if (this.history !== request) return;
+      this.history = null;
       this.historyMessage.textContent = this.context().t.historyError;
     } finally {
-      if (this.pendingChart === request) this.pendingChart = null;
+      request.pending = false;
     }
   }
 }

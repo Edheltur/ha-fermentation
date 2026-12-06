@@ -238,4 +238,93 @@ test("chart controller mounts, updates and clears an ApexCharts Card", async (t)
   assert.equal(destroyed, true);
   assert.equal(chart.firstChild, null);
   assert.equal(elements.length, 2);
+
+  // A -> B -> A: the first A cannot overwrite the second A even with the same key.
+  const requests = [];
+  context.hass.callWS = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
+  context.status = "finished";
+  const first = controller.refresh();
+  context.batch = { ...context.batch, id: "other" };
+  const second = controller.refresh();
+  context.batch = { ...context.batch, id: "batch" };
+  const third = controller.refresh();
+  await controller.refresh(true);
+  assert.equal(requests.length, 3);
+  requests[0].resolve({ "sensor.gravity": [{ lu: 1, s: "99" }] });
+  await first;
+  assert.equal(chart.firstChild, null);
+  requests[1].reject(new Error("stale failure"));
+  await second;
+  requests[2].resolve({ "sensor.gravity": [{ lu: 1, s: "7" }] });
+  await third;
+  assert.equal(chart.firstChild.hass.states["sensor.gravity"].attributes.fermentation_points[0][1], 7);
+
+  controller.reset();
+  const detached = controller.refresh();
+  controller.reset();
+  const reattached = controller.refresh();
+  requests[3].resolve({ "sensor.gravity": [{ lu: 1, s: "99" }] });
+  await detached;
+  assert.equal(chart.firstChild, null);
+  requests[4].resolve({ "sensor.gravity": [{ lu: 1, s: "6" }] });
+  await reattached;
+  assert.equal(chart.firstChild.hass.states["sensor.gravity"].attributes.fermentation_points[0][1], 6);
+});
+
+test("batch requests are invalidated across detach and reconnect on the same connection", async (t) => {
+  const previous = {
+    HTMLElement: globalThis.HTMLElement,
+    customElements: globalThis.customElements,
+    window: globalThis.window,
+  };
+  let Card;
+  globalThis.HTMLElement = class {};
+  globalThis.customElements = { get: () => Card, define: (_name, value) => { Card = value; } };
+  globalThis.window = {};
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  await import("../custom_components/fermentation/frontend/fermentation-card.js");
+  const card = Object.create(Card.prototype);
+  const requests = [];
+  const events = new Map();
+  const connection = {
+    addEventListener(name, callback) { events.set(name, callback); },
+    removeEventListener(name) { events.delete(name); },
+  };
+  const refreshes = [];
+  card.isConnected = true;
+  card.batches = [];
+  card.chartStatus = "active";
+  card.chartController = { reset() {}, refresh(force) { refreshes.push(force); } };
+  card.render = () => {};
+  card.selectBatch = (id) => { card.selected = id; };
+  card._hass = {
+    connection, states: {},
+    callWS: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
+  };
+  card.watchConnection();
+  const first = card.refreshBatches();
+  card.watchConnection(null);
+  card.watchConnection();
+  const second = card.refreshBatches();
+  requests[0].resolve({ batches: [{ id: "stale", roles: {} }] });
+  await first;
+  assert.deepEqual(card.batches, []);
+  await card.refreshBatches(true);
+  assert.equal(requests.length, 2);
+  events.get("ready")();
+  requests[1].reject(new Error("stale failure"));
+  await second;
+  assert.notEqual(card.batchesError, true);
+  assert.equal(requests.length, 3);
+  await card.refreshBatches(true);
+  requests[2].resolve({ batches: [{ id: "current", roles: {} }] });
+  await Promise.resolve();
+  assert.equal(card.selected, "current");
+  assert.equal(card.batches[0].id, "current");
+  assert.deepEqual(refreshes, [true]);
 });

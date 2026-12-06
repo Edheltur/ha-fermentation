@@ -197,10 +197,7 @@ class FermentationCard extends HTMLElement {
   connectedCallback() {
     this.watchConnection();
     this.refreshBatches();
-    this.timer = setInterval(async () => {
-      await this.refreshBatches();
-      if (!this.batchesError && this.chartStatus === "active") this.chartController.refresh(true);
-    }, REFRESH);
+    this.timer = setInterval(() => this.refreshBatches(true), REFRESH);
     this.chartController.connect();
   }
 
@@ -215,10 +212,17 @@ class FermentationCard extends HTMLElement {
   set hass(hass) {
     const previous = this._hass;
     this._hass = hass;
-    if (!this.isConnected) return;
-    if (previous?.connection !== hass.connection) {
-      this.watchConnection();
+    const connectionChanged = previous?.connection !== hass.connection;
+    if (connectionChanged) {
+      this.batchRequest = null;
+      this.coverage = undefined;
+      this.batches = [];
+      this.batchesError = false;
       this.chartController.reset();
+    }
+    if (!this.isConnected) return;
+    if (connectionChanged) {
+      this.watchConnection();
       this.refreshBatches();
     }
     if (previous?.devices !== hass.devices || previous?.entities !== hass.entities) {
@@ -229,14 +233,19 @@ class FermentationCard extends HTMLElement {
     const inputsChanged = batch && Object.values(batch.roles).some(
       (id) => previous?.states[id] !== hass.states[id],
     );
-    if (inputsChanged || previous?.locale !== hass.locale
+    if (connectionChanged || inputsChanged || previous?.locale !== hass.locale
         || previous?.config.time_zone !== hass.config.time_zone) this.render();
   }
 
   watchConnection(connection = this._hass?.connection) {
     if (connection === this.connection) return;
-    this.onConnectionReady ??= () => this.refreshBatches();
+    this.onConnectionReady ??= () => {
+      this.batchRequest = null;
+      this.chartController.reset();
+      this.refreshBatches();
+    };
     this.connection?.removeEventListener?.("ready", this.onConnectionReady);
+    this.batchRequest = null;
     this.connection = connection;
     connection?.addEventListener?.("ready", this.onConnectionReady);
   }
@@ -281,25 +290,28 @@ class FermentationCard extends HTMLElement {
     return formatBadgeDate(timestamp, now, this.locale, this._hass.config.time_zone);
   }
 
-  async refreshBatches() {
+  async refreshBatches(forceGraph = false) {
     if (!this._hass || !this.isConnected) return;
-    const connection = this._hass.connection;
-    if (this.batchRequest === connection) return;
-    this.batchRequest = connection;
+    if (this.batchRequest) {
+      this.batchRequest.forceGraph ||= forceGraph;
+      return;
+    }
+    const request = this.batchRequest = { forceGraph };
     try {
       const coverage = await this._hass.callWS({ type: "fermentation/batches" });
-      if (!this.isConnected || this._hass.connection !== connection) return;
+      if (this.batchRequest !== request) return;
       this.coverage = coverage;
       this.batches = coverage.batches;
       this.batchesError = false;
       if (!this.batch) this.selectBatch(defaultBatch(this.batches, Date.now())?.id, false);
       this.render();
+      if (request.forceGraph && this.chartStatus === "active") this.chartController.refresh(true);
     } catch {
-      if (!this.isConnected || this._hass.connection !== connection) return;
+      if (this.batchRequest !== request) return;
       this.batchesError = true;
       this.render();
     } finally {
-      if (this.batchRequest === connection) this.batchRequest = null;
+      if (this.batchRequest === request) this.batchRequest = null;
     }
   }
 
@@ -307,7 +319,7 @@ class FermentationCard extends HTMLElement {
     if (this.selected !== id) {
       this.selected = id;
       this.chartStatus = null;
-      this.chartController.invalidate();
+      this.chartController.reset();
       this.editError.textContent = "";
       this.dateDialog?.close();
     }
@@ -352,14 +364,14 @@ class FermentationCard extends HTMLElement {
     this.message.classList.toggle("batches-pending", !this.coverage && !this.batchesError);
     this.sections.hidden = !batch;
     if (!batch) {
-      this.chartController.clearSelection();
+      this.chartController.reset();
       return;
     }
     if (status !== this.chartStatus) {
       this.period = status === "finished" ? null : 1;
       if (!this.chartStatus || status === "finished") this.samples.expanded = status !== "active";
       this.chartStatus = status;
-      this.chartController.invalidate();
+      this.chartController.reset();
     }
     this.renderSummary(batch, status);
     this.renderControls(batch, status, now);
