@@ -2,7 +2,7 @@
 
 from homeassistant.components.number import NumberEntity, NumberMode
 
-from .calculation import hydrometer_at_20
+from .calculation import corrected_hydrometer
 from .const import SAMPLES
 from .entity import BatchEntity
 
@@ -41,8 +41,10 @@ class SampleField(BatchEntity, NumberEntity):
     @property
     def extra_state_attributes(self):
         stage, key = self.role.split("_", 1)
-        if key == "hydrometer" and self.native_value is not None:
-            temperature = self.batch.data.get(f"{stage}_sample_temperature")
-            if hydrometer_at_20(self.native_value, temperature) is None:
-                return {"outside_correction_table": True}
+        if (
+            key == "hydrometer"
+            and self.native_value is not None
+            and corrected_hydrometer(self.batch.data, stage) is None
+        ):
+            return {"outside_correction_table": True}
         return None

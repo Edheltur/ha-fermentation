@@ -159,6 +159,13 @@ async def test_sampling_and_source_recovery(hass):
     await hass.async_block_till_done()
     assert batch.values["sg"] == 1.02
 
+    renamed = registry.async_update_entity(sg.entity_id, new_entity_id="sensor.renamed_pill")
+    await hass.async_block_till_done()
+    hass.states.async_set(renamed.entity_id, "1.03")
+    await hass.async_block_till_done()
+    assert batch.values["sg"] == 1.03
+    assert batch.values["temperature"] == pytest.approx(20)
+
 
 async def test_shared_boundary_and_overlap_conflict(hass):
     device = await pill(hass)
