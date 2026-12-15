@@ -108,6 +108,20 @@ class FermentationFlow(ConfigFlow, domain=DOMAIN):
                     "initial_start": str(entry.data.get("initial_start", "")),
                 },
             )
+        active = self.hass.config_entries.flow.async_progress_by_handler(
+            DOMAIN,
+            match_context={
+                "source": PREFILL_SOURCE,
+                "unique_id": batch_id,
+                "user_id": self.context["user_id"],
+            },
+        )
+        if active:
+            return self.async_abort(
+                reason="already_in_progress",
+                translation_domain="homeassistant",
+                description_placeholders={"active_flow_id": active[0]["flow_id"]},
+            )
         proposed = {key: value for key, value in data.items() if key != "batch_id"}
         if (
             proposed.keys() - PREFILL_FIELDS
