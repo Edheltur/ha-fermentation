@@ -33,7 +33,9 @@ def test_report_formatting(language: str, expected: str) -> None:
         "initial_sample_temperature": 21.5,
         "initial_ph": 0,
     }
-    assert Report("Test batch", data, end, "UTC", language, gravity_results(data)).render() == expected
+    assert (
+        Report("Test batch", data, end, "UTC", language, gravity_results(data)).render() == expected
+    )
 
 
 @pytest.mark.parametrize(

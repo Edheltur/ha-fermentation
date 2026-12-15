@@ -22,6 +22,11 @@ def sg_reading(value):
     return sg if sg is not None and SG_MIN <= sg <= SG_MAX else None
 
 
+def extract_from_sg(sg):
+    """Calculate apparent extract in °P using the ASBC polynomial."""
+    return ((135.997 * sg - 630.272) * sg + 1111.14) * sg - 616.868
+
+
 def brix(sg):
     return ((_BRIX_A * sg + _BRIX_B) * sg + _BRIX_C) * sg + _BRIX_D
 
@@ -108,6 +113,9 @@ def gravity_results(data, pill_og=None, pill_fg=None):
     initial_brix = initial
     og = specific_gravity(initial) if initial is not None else None
     source = "hydrometer"
+    if og is None and (og := sg_reading(data.get("initial_sg"))) is not None:
+        initial_brix = brix(og)
+        source = "normalized_sg"
     if og is None and optical is not None and wcf:
         initial_brix = optical / wcf
         og = specific_gravity(initial_brix)
@@ -143,11 +151,11 @@ def gravity_results(data, pill_og=None, pill_fg=None):
     }
 
 
-def daily_delta(points, timestamp):
+def daily_delta(points, timestamp, convert=brix):
     def window(end):
         return [sg for t, sg in points if end - WINDOW < t <= end]
 
     recent, previous = window(timestamp), window(timestamp - DAY)
     if recent and previous:
-        return brix(median(recent)) - brix(median(previous))
+        return convert(median(recent)) - convert(median(previous))
     return None

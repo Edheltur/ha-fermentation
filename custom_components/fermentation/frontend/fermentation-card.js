@@ -564,7 +564,12 @@ class FermentationCard extends HTMLElement {
 
   renderDetails(batch) {
     const { t } = this;
-    const sources = { hydrometer: t.hydrometerSource, refractometer: t.refractometerSource, pill: "RAPT Pill" };
+    const sources = {
+      hydrometer: t.hydrometerSource,
+      refractometer: t.refractometerSource,
+      normalized_sg: t.normalizedSgSource,
+      pill: "RAPT Pill",
+    };
     const diagnostics = [
       [t.ogSource, sources[this.state(batch, "og")?.attributes.og_source] ?? "—"],
       [t.fgSource, sources[this.state(batch, "fg")?.attributes.fg_source] ?? "—"],
