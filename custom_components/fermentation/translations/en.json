@@ -7,13 +7,19 @@
           "pill": "RAPT Pill",
           "name": "Batch name",
           "description": "Description",
-          "wcf": "Working WCF"
+          "wcf": "Working WCF",
+          "initial_sg": "Initial gravity (SG)",
+          "initial_refractometer": "Initial refractometer reading (°Bx)",
+          "start_delay_minutes": "Start delay (minutes)"
         },
         "data_description": {
           "pill": "Device from RAPT Bluetooth with a specific gravity sensor.",
           "name": "Shown on the batch device.",
           "description": "Batch notes, such as the yeast strain, malt and hop varieties, wort volume, fermentation temperature schedule, and dry hopping dates.",
-          "wcf": "Refractometer wort correction factor. Used for refractometer OG and for ABV from two optical readings. If unknown, enter 1.04."
+          "wcf": "Refractometer wort correction factor. Used for refractometer OG and for ABV from two optical readings. If unknown, enter 1.04.",
+          "initial_sg": "Normalized SG. No temperature or refractometer correction is applied.",
+          "initial_refractometer": "Raw reading from the same initial sample. Enter its WCF above.",
+          "start_delay_minutes": "Measured from batch creation. Leave blank to set the start later."
         }
       },
       "reconfigure": {
@@ -40,11 +46,18 @@
     "error": {
       "empty_name": "Enter a batch name.",
       "invalid_wcf": "Enter a positive WCF.",
-      "missing_sg": "Enable a specific gravity sensor on this RAPT Bluetooth device."
+      "missing_sg": "Enable a specific gravity sensor on this RAPT Bluetooth device.",
+      "invalid_sg": "Enter SG between 0.8 and 1.5.",
+      "invalid_optical": "Enter a reading between 0 and 40 °Bx.",
+      "invalid_delay": "Enter a delay between 0 and 1440 minutes.",
+      "overlap": "This Pill is assigned to another batch during the selected interval."
     },
     "abort": {
       "sources_changed": "The source list changed. Start setup again.",
-      "reconfigure_successful": "Batch updated."
+      "reconfigure_successful": "Batch updated.",
+      "not_allowed": "Only Home Assistant administrators can add batches.",
+      "invalid_prefill": "The proposed batch parameters are invalid.",
+      "already_created": "This batch has already been created."
     }
   },
   "entity": {
@@ -84,6 +97,15 @@
       },
       "refractometer_abv": {
         "name": "Alcohol by refractometer"
+      },
+      "extract": {
+        "name": "Apparent extract (°P)"
+      },
+      "final_extract": {
+        "name": "Final apparent extract (°P)"
+      },
+      "delta_extract": {
+        "name": "24-hour apparent extract change (°P)"
       }
     },
     "binary_sensor": {

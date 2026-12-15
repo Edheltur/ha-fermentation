@@ -11,6 +11,7 @@ from custom_components.fermentation.calculation import (
     WINDOW,
     brix,
     daily_delta,
+    extract_from_sg,
     gravity_results,
     specific_gravity,
 )
@@ -135,3 +136,12 @@ def test_pill_only_and_manual_priority():
     data.update(initial_hydrometer=12, final_hydrometer=3)
     results = gravity_results(data, 1.05, 1.01)
     assert results["og_source"] == results["fg_source"] == "hydrometer"
+
+
+def test_apparent_extract_signed_delta():
+    before, after = 0.99123, 0.99871
+    assert extract_from_sg(before) == pytest.approx(-2.287995999855409601)
+    delta = daily_delta([(0, before), (DAY, after)], DAY, extract_from_sg)
+    assert delta == pytest.approx(1.951048580100045668)
+    assert daily_delta([(0, after), (DAY, before)], DAY, extract_from_sg) == -delta
+    assert daily_delta([(DAY, after)], DAY, extract_from_sg) is None

@@ -15,7 +15,16 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .calculation import DAY, WINDOW, brix, daily_delta, gravity_results, numeric, sg_reading
+from .calculation import (
+    DAY,
+    WINDOW,
+    brix,
+    daily_delta,
+    extract_from_sg,
+    gravity_results,
+    numeric,
+    sg_reading,
+)
 from .const import DOMAIN
 
 PILL_SETTLING = 30 * 60
@@ -42,6 +51,7 @@ class Batch:
         self.unsubscribe = None
         self.values = {}
         self.delta = None
+        self.delta_extract = None
 
     @property
     def data(self):
@@ -164,7 +174,9 @@ class Batch:
         initial, final = self.gravity_windows()
         self.pill_og = mean(initial)
         self.pill_fg = mean(final) if end is not None and end <= now else None
-        self.delta = daily_delta(self.points, int(now // 60) * 60)
+        minute = int(now // 60) * 60
+        self.delta = daily_delta(self.points, minute)
+        self.delta_extract = daily_delta(self.points, minute, extract_from_sg)
 
     @callback
     def sample(self, now):
@@ -189,7 +201,7 @@ class Batch:
             sources = self.source_ids()
         sg = self.reading("sg", sources) if active else None
         results = gravity_results(self.data, self.pill_og, self.pill_fg)
-        og = results["og"]
+        og, fg = results["og"], results["fg"]
         self.values = {
             **results,
             "active": active,
@@ -201,6 +213,9 @@ class Batch:
             "temperature": self.reading("temperature", sources) if active else None,
             "abv": (og - sg) * 131.25 if sg is not None and og is not None else None,
             "delta": self.delta if sg is not None else None,
+            "extract": extract_from_sg(sg) if sg is not None else None,
+            "final_extract": extract_from_sg(fg) if fg is not None else None,
+            "delta_extract": self.delta_extract if sg is not None else None,
         }
         for listener in tuple(self.listeners):
             listener()
@@ -219,23 +234,22 @@ class Batch:
             self.refresh()
 
     def validate_interval(self, data):
-        start, end = data.get("start"), data.get("end")
-        error = None
-        if end is not None and (start is None or end <= start):
-            error = "invalid_interval"
-        elif start is not None:
-            for entry in self.hass.config_entries.async_entries(DOMAIN):
-                other = entry.data
-                if (
-                    entry is self.entry
-                    or other["pill"] != data["pill"]
-                    or other.get("start") is None
-                ):
-                    continue
-                if (end is None or other["start"] < end) and (
-                    other.get("end") is None or start < other["end"]
-                ):
-                    error = "overlap"
-                    break
-        if error:
+        if error := interval_error(self.hass, data, self.entry):
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key=error)
+
+
+def interval_error(hass, data, current_entry=None):
+    start, end = data.get("start"), data.get("end")
+    if end is not None and (start is None or end <= start):
+        return "invalid_interval"
+    if start is None:
+        return None
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        other = entry.data
+        if entry is current_entry or other["pill"] != data["pill"] or other.get("start") is None:
+            continue
+        if (end is None or other["start"] < end) and (
+            other.get("end") is None or start < other["end"]
+        ):
+            return "overlap"
+    return None

@@ -12,6 +12,9 @@ METRICS = {
     "temperature": ("mdi:thermometer-water", "°C", 1),
     "abv": ("mdi:liquor", "%", 2),
     "delta": ("mdi:chart-timeline-variant", "°Bx", 2),
+    "extract": ("mdi:cube-outline", "°P", 2),
+    "final_extract": ("mdi:flag-checkered", "°P", 2),
+    "delta_extract": ("mdi:chart-timeline-variant", "°P", 2),
     "og": ("mdi:flag-outline", "SG", 4),
     "fg": ("mdi:flag-checkered", "SG", 4),
     "sample_wcf": ("mdi:division", None, 4),
@@ -33,7 +36,7 @@ class BatchSensor(BatchEntity, SensorEntity):
             self._attr_native_unit_of_measurement,
             self._attr_suggested_display_precision,
         ) = METRICS[role]
-        if role in ("sg", "brix", "temperature", "abv", "delta"):
+        if role in ("sg", "brix", "temperature", "abv", "delta", "extract", "delta_extract"):
             self._attr_state_class = SensorStateClass.MEASUREMENT
         if role == "temperature":
             self._attr_device_class = SensorDeviceClass.TEMPERATURE

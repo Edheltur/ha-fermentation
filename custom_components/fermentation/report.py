@@ -101,9 +101,7 @@ class Report:
             for key in ("hydrometer", "sample_temperature", "refractometer", "ph")
         )
         lines = []
-        temperature_text = (
-            f"{self.decimal(temperature, 1)} °C" if temperature is not None else None
-        )
+        temperature_text = f"{self.decimal(temperature, 1)} °C" if temperature is not None else None
         if hydrometer is not None:
             line = f"{self.label('АС-3', 'AS-3')}: {self.decimal(hydrometer, 1)} °Bx"
             if temperature_text is not None:
@@ -138,6 +136,8 @@ class Report:
             source = hydrometer
             if results[f"{key}_source"] == "pill":
                 source = "RAPT Pill"
+            elif results[f"{key}_source"] == "normalized_sg":
+                source = self.label("Нормализованный SG", "Normalized SG")
             elif results[f"{key}_source"] == "refractometer":
                 source = self.label("рефрактометр", "refractometer")
                 source += f", WCF {self.decimal(self.data['wcf'], 3)}"

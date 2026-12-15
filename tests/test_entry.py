@@ -333,11 +333,15 @@ async def test_dashboard_resolves_renamed_entities_and_filters_permissions(hass)
     await hass.async_block_till_done()
     connection = Mock()
     connection.user.is_admin = False
-    connection.user.permissions.check_entity.side_effect = lambda entity_id, _: entity_id == new_id
+    extract_id = registry.async_get_entity_id("sensor", DOMAIN, f"{first.unique_id}_extract")
+    assert extract_id
+    connection.user.permissions.check_entity.side_effect = lambda entity_id, _: (
+        entity_id in (new_id, extract_id)
+    )
     websocket_batches(hass, connection, {"id": 3})
     result = connection.send_result.call_args.args[1]
     assert [batch["id"] for batch in result["batches"]] == [first.unique_id]
-    assert result["batches"][0]["roles"] == {"brix": new_id}
+    assert result["batches"][0]["roles"] == {"brix": new_id, "extract": extract_id}
     assert result["batches"][0]["pill"] is None
     assert second.unique_id != first.unique_id
 
@@ -373,3 +377,43 @@ async def test_pill_windows_survive_retention_and_reload(hass):
     assert batch.values["og_source"] == "pill"
     batch.set_field("end", end + 3600)
     assert batch.values["fg"] is None
+
+
+async def test_apparent_extract_roles(hass):
+    device = await pill(hass)
+    registry = er.async_get(hass)
+    sg = registry.async_get_or_create(
+        "sensor", "rapt_ble", "pill-specific_gravity", device_id=device.id
+    )
+    entry = (await create(hass, device.id))["result"]
+    batch = entry.runtime_data
+    now = dt_util.utcnow().replace(second=0, microsecond=0)
+    batch.set_field("start", (now - timedelta(days=2)).timestamp())
+
+    def state(role):
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_{role}")
+        return hass.states.get(entity_id)
+
+    hass.states.async_set(sg.entity_id, "0.997823")
+    await hass.async_block_till_done()
+    assert state("extract").attributes["unit_of_measurement"] == "°P"
+    assert float(state("extract").state) == pytest.approx(-0.566998764941112130301)
+    assert state("delta_extract").state == "unavailable"
+    previous = (now - timedelta(days=1)).timestamp()
+    batch.points = [
+        (previous - 60, 1.035711),
+        (previous, 1.036413),
+        (now.timestamp() - 60, 0.997123),
+    ]
+    batch.sample(now)
+    assert float(state("delta_extract").state) == pytest.approx(-9.697343986360202113467)
+    assert state("delta").attributes["unit_of_measurement"] == "°Bx"
+    batch.set_field("end", now.timestamp())
+    assert state("extract").state == state("delta_extract").state == "unavailable"
+    assert state("final_extract").state == "unavailable"
+    batch.set_field("final_hydrometer", -0.5)
+    assert float(state("fg").state) < 1
+    fg = float(state("fg").state)
+    assert float(state("final_extract").state) == pytest.approx(
+        135.997 * fg**3 - 630.272 * fg**2 + 1111.14 * fg - 616.868
+    )
