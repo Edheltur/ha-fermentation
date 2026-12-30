@@ -26,7 +26,8 @@ INITIAL = {
     vol.Optional("initial_refractometer"): sel.NumberSelector({"mode": "box", "step": "any"}),
     vol.Optional("start_delay_minutes"): sel.NumberSelector({"mode": "box", "step": "any"}),
 }
-PREFILL_FIELDS = {"name", "wcf", *(key.schema for key in INITIAL)}
+PREFILL_TEXT_FIELDS = {"name", "description"}
+PREFILL_FIELDS = {*PREFILL_TEXT_FIELDS, "wcf", *(key.schema for key in INITIAL)}
 
 
 def initial_errors(data):
@@ -125,9 +126,13 @@ class FermentationFlow(ConfigFlow, domain=DOMAIN):
         proposed = {key: value for key, value in data.items() if key != "batch_id"}
         if (
             proposed.keys() - PREFILL_FIELDS
-            or not isinstance(proposed.get("name", ""), str)
             or any(
-                type(value) not in (int, float) for key, value in proposed.items() if key != "name"
+                not isinstance(proposed[key], str) for key in proposed.keys() & PREFILL_TEXT_FIELDS
+            )
+            or any(
+                type(value) not in (int, float)
+                for key, value in proposed.items()
+                if key not in PREFILL_TEXT_FIELDS
             )
             or initial_errors(proposed)
         ):
